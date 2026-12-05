@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "263827246188",
+    "project_id": "sceneit-7d732",
+    "storage_bucket": "sceneit-7d732.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:263827246188:android:c5210bb76864556631dc49",
+        "android_client_info": {
+          "package_name": "com.trackhubcinema.reelroom"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB57xLjHwmdnngI5cZtUkHaM0j2Rx7E41Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
