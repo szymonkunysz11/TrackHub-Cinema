@@ -1,0 +1,606 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function canViewLibrary(uid) {
+      return isOwner(uid)
+        || (
+          exists(/databases/$(database)/documents/profiles/$(uid))
+          && (
+            (
+              get(/databases/$(database)/documents/profiles/$(uid))
+                .data.keys().hasAny(['listVisibility'])
+              && get(/databases/$(database)/documents/profiles/$(uid))
+                .data.listVisibility == 'public'
+            )
+            || (
+              !get(/databases/$(database)/documents/profiles/$(uid))
+                .data.keys().hasAny(['listVisibility'])
+              && get(/databases/$(database)/documents/profiles/$(uid))
+                .data.keys().hasAny(['isPrivate'])
+              && get(/databases/$(database)/documents/profiles/$(uid))
+                .data.isPrivate == false
+            )
+          )
+        )
+        || (
+          signedIn()
+          && exists(
+            /databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid)
+          )
+          && get(
+            /databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid)
+          ).data.state == 'accepted'
+        );
+    }
+
+    function areFriends(firstUid, secondUid) {
+      return signedIn()
+        && request.auth.uid == firstUid
+        && exists(
+          /databases/$(database)/documents/users/$(firstUid)/followers/$(secondUid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(firstUid)/followers/$(secondUid)
+        ).data.state == 'accepted'
+        && exists(
+          /databases/$(database)/documents/users/$(secondUid)/followers/$(firstUid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(secondUid)/followers/$(firstUid)
+        ).data.state == 'accepted';
+    }
+
+    function validReview(data, uid) {
+      return data.keys().hasAll([
+               'authorId', 'authorName', 'mediaId', 'rating', 'comment', 'spoiler',
+               'createdAt', 'updatedAt'
+             ])
+          && data.keys().hasOnly([
+               'authorId', 'authorName', 'mediaId', 'rating', 'comment', 'spoiler',
+               'createdAt', 'updatedAt'
+             ])
+          && data.authorId == uid
+          && data.authorName is string
+          && data.authorName.size() > 0
+          && data.authorName.size() <= 50
+          && data.mediaId is string
+          && data.mediaId.size() > 0
+          && data.mediaId.size() <= 100
+          && data.rating is int
+          && data.rating >= 1
+          && data.rating <= 10
+          && data.comment is string
+          && data.comment.size() <= 2000
+          && data.spoiler is bool
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+    }
+
+    function validReaction(data, uid) {
+      return data.keys().hasAll([
+               'targetType', 'targetId', 'mediaId', 'userId', 'vote',
+               'createdAt', 'updatedAt'
+             ])
+          && data.keys().hasOnly([
+               'targetType', 'targetId', 'mediaId', 'userId', 'vote',
+               'createdAt', 'updatedAt'
+             ])
+          && data.targetType in ['review', 'thread']
+          && data.targetId is string
+          && data.targetId.size() > 0
+          && data.targetId.size() <= 150
+          && data.mediaId is string
+          && data.mediaId.size() <= 100
+          && data.userId == uid
+          && data.vote in [-1, 1]
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && (
+            (
+              data.targetType == 'review'
+              && exists(
+                /databases/$(database)/documents/reviews/$(data.targetId)
+              )
+              && get(
+                /databases/$(database)/documents/reviews/$(data.targetId)
+              ).data.mediaId == data.mediaId
+            )
+            || (
+              data.targetType == 'thread'
+              && exists(
+                /databases/$(database)/documents/threads/$(data.targetId)
+              )
+              && get(
+                /databases/$(database)/documents/threads/$(data.targetId)
+              ).data.mediaId == data.mediaId
+            )
+          );
+    }
+
+    function validThread(data, uid) {
+      return data.keys().hasAll([
+               'authorId', 'authorName', 'title', 'body', 'category',
+               'mediaId', 'mediaTitle', 'replyCount', 'createdAt',
+               'lastActivity'
+             ])
+          && data.keys().hasOnly([
+               'authorId', 'authorName', 'title', 'body', 'category',
+               'mediaId', 'mediaTitle', 'mediaKind', 'mediaPosterUrl',
+               'mediaYear', 'mediaScore', 'replyCount', 'createdAt',
+               'lastActivity', 'lastReplyId', 'lastDeletedReplyId'
+             ])
+          && data.authorId == uid
+          && data.authorName is string
+          && data.authorName.size() > 0
+          && data.authorName.size() <= 50
+          && data.title is string
+          && data.title.size() > 0
+          && data.title.size() <= 120
+          && data.body is string
+          && data.body.size() > 0
+          && data.body.size() <= 5000
+          && data.category in [
+               'General', 'Movies', 'TV Shows', 'Recommendations'
+             ]
+          && data.mediaId is string
+          && data.mediaId.size() <= 100
+          && data.mediaTitle is string
+          && data.mediaTitle.size() <= 200
+          && (!data.keys().hasAny(['mediaKind'])
+              || data.mediaKind in ['', 'movie', 'tv'])
+          && (!data.keys().hasAny(['mediaPosterUrl'])
+              || (data.mediaPosterUrl is string
+                  && data.mediaPosterUrl.size() <= 500))
+          && (!data.keys().hasAny(['mediaYear'])
+              || (data.mediaYear is int
+                  && data.mediaYear >= 0
+                  && data.mediaYear <= 3000))
+          && (!data.keys().hasAny(['mediaScore'])
+              || (data.mediaScore is number
+                  && data.mediaScore >= 0
+                  && data.mediaScore <= 10))
+          && ((data.mediaId == '' && data.mediaTitle == '')
+              || (data.mediaId.size() > 0 && data.mediaTitle.size() > 0))
+          && data.replyCount is int
+          && data.replyCount >= 0
+          && data.replyCount <= 100000
+          && data.createdAt is timestamp
+          && data.lastActivity is timestamp
+          && (!data.keys().hasAny(['lastReplyId'])
+              || (data.lastReplyId is string
+                  && data.lastReplyId.size() > 0
+                  && data.lastReplyId.size() <= 150))
+          && (!data.keys().hasAny(['lastDeletedReplyId'])
+              || (data.lastDeletedReplyId is string
+                  && data.lastDeletedReplyId.size() > 0
+                  && data.lastDeletedReplyId.size() <= 150));
+    }
+
+    match /profiles/{uid} {
+      allow read: if true;
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasAll([
+             'displayName', 'displayNameLower', 'listVisibility',
+             'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'displayName', 'displayNameLower', 'listVisibility',
+             'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 50
+        && request.resource.data.displayNameLower is string
+        && request.resource.data.displayNameLower
+             == request.resource.data.displayName.lower()
+        && request.resource.data.listVisibility in ['public', 'followers']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && request.resource.data.keys().hasAll([
+             'displayName', 'displayNameLower', 'listVisibility',
+             'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'displayName', 'displayNameLower', 'listVisibility',
+             'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 50
+        && request.resource.data.displayNameLower is string
+        && request.resource.data.displayNameLower
+             == request.resource.data.displayName.lower()
+        && request.resource.data.listVisibility in ['public', 'followers']
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/followers/{followerId} {
+      allow read: if signedIn()
+        && (request.auth.uid == uid || request.auth.uid == followerId);
+
+      allow create: if isOwner(followerId)
+        && uid != followerId
+        && exists(/databases/$(database)/documents/profiles/$(uid))
+        && request.resource.data.keys().hasAll([
+             'followerId', 'followedId', 'state', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'followerId', 'followedId', 'state', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.followerId == followerId
+        && request.resource.data.followedId == uid
+        && request.resource.data.state == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && resource.data.followerId == followerId
+        && resource.data.followedId == uid
+        && resource.data.state == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['state', 'updatedAt'])
+        && request.resource.data.state == 'accepted'
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if signedIn()
+        && (
+          request.auth.uid == followerId
+          || (
+            request.auth.uid == uid
+            && resource.data.state == 'pending'
+          )
+        );
+    }
+
+    match /{path=**}/followers/{followerId} {
+      allow read: if signedIn()
+        && resource.data.followerId == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasAll([
+             'displayName', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'displayName', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 50
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && request.resource.data.keys().hasAll([
+             'displayName', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'displayName', 'createdAt', 'updatedAt'
+           ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 50
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      match /library/{mediaId} {
+        allow read: if canViewLibrary(uid);
+        allow delete: if isOwner(uid);
+
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasAll([
+               'mediaId', 'title', 'type', 'status', 'updatedAt'
+             ])
+          && request.resource.data.keys().hasOnly([
+               'mediaId', 'title', 'type', 'status', 'updatedAt',
+               'year', 'score', 'genres', 'synopsis', 'posterUrl',
+               'seasonProgress', 'seasonEpisodeCounts',
+               'currentSeasonNumber', 'currentEpisodeNumber'
+             ])
+          && request.resource.data.mediaId == mediaId
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 200
+          && request.resource.data.type in ['movie', 'tv']
+          && request.resource.data.status in [
+               'watching', 'planned', 'completed'
+             ]
+          && (!request.resource.data.keys().hasAny(['year'])
+              || (request.resource.data.year is int
+                  && request.resource.data.year >= 1800
+                  && request.resource.data.year <= 2200))
+          && (!request.resource.data.keys().hasAny(['score'])
+              || (request.resource.data.score is number
+                  && request.resource.data.score >= 0
+                  && request.resource.data.score <= 10))
+          && (!request.resource.data.keys().hasAny(['genres'])
+              || (request.resource.data.genres is list
+                  && request.resource.data.genres.size() <= 20))
+          && (!request.resource.data.keys().hasAny(['synopsis'])
+              || (request.resource.data.synopsis is string
+                  && request.resource.data.synopsis.size() <= 5000))
+          && (!request.resource.data.keys().hasAny(['posterUrl'])
+              || (request.resource.data.posterUrl is string
+                  && request.resource.data.posterUrl.size() <= 500))
+          && (!request.resource.data.keys().hasAny(['seasonProgress'])
+              || (request.resource.data.seasonProgress is map
+                  && request.resource.data.seasonProgress.size() <= 500))
+          && (!request.resource.data.keys().hasAny(['seasonEpisodeCounts'])
+              || (request.resource.data.seasonEpisodeCounts is map
+                  && request.resource.data.seasonEpisodeCounts.size() <= 500))
+          && (!request.resource.data.keys().hasAny(['currentSeasonNumber'])
+              || (request.resource.data.currentSeasonNumber is int
+                  && request.resource.data.currentSeasonNumber >= 1
+                  && request.resource.data.currentSeasonNumber <= 500))
+          && (!request.resource.data.keys().hasAny(['currentEpisodeNumber'])
+              || (request.resource.data.currentEpisodeNumber is int
+                  && request.resource.data.currentEpisodeNumber >= 0
+                  && request.resource.data.currentEpisodeNumber <= 10000))
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /notifications/{notificationId} {
+        allow read: if isOwner(uid);
+        allow create, delete: if false;
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['isRead'])
+          && resource.data.isRead == false
+          && request.resource.data.isRead == true;
+      }
+
+      match /notificationSettings/{settingId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && settingId == 'preferences'
+          && request.resource.data.keys().hasOnly([
+               'recommendations', 'replies', 'reviewLikes', 'follows',
+               'updatedAt'
+             ])
+          && request.resource.data.keys().hasAny([
+               'recommendations', 'replies', 'reviewLikes', 'follows'
+             ])
+          && (!request.resource.data.keys().hasAny(['recommendations'])
+              || request.resource.data.recommendations is bool)
+          && (!request.resource.data.keys().hasAny(['replies'])
+              || request.resource.data.replies is bool)
+          && (!request.resource.data.keys().hasAny(['reviewLikes'])
+              || request.resource.data.reviewLikes is bool)
+          && (!request.resource.data.keys().hasAny(['follows'])
+              || request.resource.data.follows is bool)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /fcmTokens/{tokenId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasAll(['token', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['token', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.token.size() <= 4096
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    match /recommendations/{recommendationId} {
+      allow read: if signedIn()
+        && (
+          resource.data.senderId == request.auth.uid
+          || resource.data.recipientId == request.auth.uid
+        );
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+             'senderId', 'senderName', 'recipientId', 'mediaId', 'mediaTitle',
+             'mediaKind', 'mediaPosterUrl', 'mediaYear', 'mediaScore',
+             'createdAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'senderId', 'senderName', 'recipientId', 'mediaId', 'mediaTitle',
+             'mediaKind', 'mediaPosterUrl', 'mediaYear', 'mediaScore',
+             'createdAt'
+           ])
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.recipientId is string
+        && request.resource.data.recipientId != request.auth.uid
+        && request.resource.data.senderName
+             == get(
+               /databases/$(database)/documents/profiles/$(request.auth.uid)
+             ).data.displayName
+        && areFriends(
+             request.auth.uid,
+             request.resource.data.recipientId
+           )
+        && request.resource.data.mediaId is string
+        && request.resource.data.mediaId.size() > 0
+        && request.resource.data.mediaId.size() <= 100
+        && !exists(
+             /databases/$(database)/documents/users/$(request.resource.data.recipientId)/library/$(request.resource.data.mediaId)
+           )
+        && request.resource.data.mediaTitle is string
+        && request.resource.data.mediaTitle.size() > 0
+        && request.resource.data.mediaTitle.size() <= 200
+        && request.resource.data.mediaKind in ['movie', 'tv']
+        && request.resource.data.mediaPosterUrl is string
+        && request.resource.data.mediaPosterUrl.size() <= 500
+        && request.resource.data.mediaYear is int
+        && request.resource.data.mediaYear >= 0
+        && request.resource.data.mediaYear <= 3000
+        && request.resource.data.mediaScore is number
+        && request.resource.data.mediaScore >= 0
+        && request.resource.data.mediaScore <= 10
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if signedIn()
+        && resource.data.recipientId == request.auth.uid;
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+
+      allow create: if signedIn()
+        && validReview(request.resource.data, request.auth.uid)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if signedIn()
+        && resource.data.authorId == request.auth.uid
+        && validReview(request.resource.data, request.auth.uid)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if signedIn()
+        && resource.data.authorId == request.auth.uid;
+    }
+
+    match /reactions/{reactionId} {
+      allow read: if true;
+
+      allow create: if signedIn()
+        && reactionId == request.resource.data.targetType + '_'
+             + request.resource.data.targetId + '_' + request.auth.uid
+        && validReaction(request.resource.data, request.auth.uid)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['vote', 'updatedAt'])
+        && validReaction(request.resource.data, request.auth.uid)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if signedIn()
+        && resource.data.userId == request.auth.uid;
+    }
+
+    match /threads/{threadId} {
+      allow read: if true;
+
+      allow create: if signedIn()
+        && validThread(request.resource.data, request.auth.uid)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastActivity == request.time;
+
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'replyCount', 'lastActivity', 'lastReplyId',
+               'lastDeletedReplyId'
+             ])
+        && request.resource.data.lastActivity == request.time
+        && (
+          (
+            request.resource.data.replyCount == resource.data.replyCount + 1
+            && request.resource.data.lastReplyId is string
+            && existsAfter(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastReplyId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastReplyId)
+            ).data.authorId == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastReplyId)
+            ).data.createdAt == request.time
+          )
+          || (
+            request.resource.data.replyCount == resource.data.replyCount - 1
+            && request.resource.data.replyCount >= 0
+            && request.resource.data.lastDeletedReplyId is string
+            && exists(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastDeletedReplyId)
+            )
+            && get(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastDeletedReplyId)
+            ).data.authorId == request.auth.uid
+            && !existsAfter(
+              /databases/$(database)/documents/threads/$(threadId)/replies/$(request.resource.data.lastDeletedReplyId)
+            )
+          )
+        );
+
+      allow delete: if signedIn()
+        && resource.data.authorId == request.auth.uid;
+
+      match /replies/{replyId} {
+        allow read: if true;
+
+        allow create: if signedIn()
+          && exists(
+            /databases/$(database)/documents/threads/$(threadId)
+          )
+          && getAfter(
+            /databases/$(database)/documents/threads/$(threadId)
+          ).data.lastReplyId == replyId
+          && getAfter(
+            /databases/$(database)/documents/threads/$(threadId)
+          ).data.replyCount == get(
+            /databases/$(database)/documents/threads/$(threadId)
+          ).data.replyCount + 1
+          && getAfter(
+            /databases/$(database)/documents/threads/$(threadId)
+          ).data.lastActivity == request.time
+          && request.resource.data.keys().hasAll([
+               'authorId', 'authorName', 'body', 'createdAt'
+             ])
+          && request.resource.data.keys().hasOnly([
+               'authorId', 'authorName', 'body', 'createdAt'
+             ])
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.authorName is string
+          && request.resource.data.authorName.size() > 0
+          && request.resource.data.authorName.size() <= 50
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 2000
+          && request.resource.data.createdAt == request.time;
+
+        allow delete: if signedIn()
+          && (
+            resource.data.authorId == request.auth.uid
+            || get(
+              /databases/$(database)/documents/threads/$(threadId)
+            ).data.authorId == request.auth.uid
+          )
+          && (
+            get(
+              /databases/$(database)/documents/threads/$(threadId)
+            ).data.authorId == request.auth.uid
+            || (
+              getAfter(
+                /databases/$(database)/documents/threads/$(threadId)
+              ).data.lastDeletedReplyId == replyId
+              && getAfter(
+                /databases/$(database)/documents/threads/$(threadId)
+              ).data.replyCount == get(
+                /databases/$(database)/documents/threads/$(threadId)
+              ).data.replyCount - 1
+              && getAfter(
+                /databases/$(database)/documents/threads/$(threadId)
+              ).data.lastActivity == request.time
+            )
+          );
+      }
+    }
+  }
+}
